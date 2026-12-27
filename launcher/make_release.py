@@ -52,7 +52,7 @@ def main():
     shutil.copytree(ROOT / "assets", OUT / "assets")
     if (ROOT / "data").exists():                  # game data fetched so far: lets the first run work offline
         shutil.copytree(ROOT / "data", OUT / "data")
-    for name in ("Loadout Scanner.exe", "README.md"):
+    for name in ("Loadout Scanner.exe", "README.md", "LICENSE"):
         shutil.copy2(ROOT / name, OUT / name)
 
     archive = OUT.parent / "LoadoutScanner.zip"

@@ -8,7 +8,8 @@ This is an unofficial fan-made tool, not affiliated with or endorsed by HoYovers
 
 ## Installation
 
-**Ready-made copy (no Python needed).** Unpack `LoadoutScanner.zip` anywhere and start
+**Ready-made copy (no Python needed).** Download `LoadoutScanner.zip` from the
+[Releases](https://github.com/KirillKrm/loadout-scanner/releases) page, unpack it anywhere and start
 `Loadout Scanner.exe`. The archive carries its own Python and all packages. It is built from this
 repository with `launcher\release.bat` (result: `dist\LoadoutScanner.zip`).
 
@@ -84,3 +85,8 @@ screenshots of doubtful item cards are saved in `flagged_<date>\` there.
 
 The launcher `Loadout Scanner.exe` only starts the settings window with administrator rights, so that the
 Windows prompt shows the program name and icon. Its source is in `launcher\`; rebuild with `launcher\build.bat`.
+
+## License
+
+[MIT](LICENSE). The ready-made copy also contains Python and third-party packages under their own
+licenses, kept next to each of them in the `runtime` folder.
