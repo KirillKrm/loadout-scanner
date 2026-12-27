@@ -1,0 +1,17 @@
+# Python environment and caches
+.venv/
+__pycache__/
+*.pyc
+
+# Scan results, logs and personal settings
+output/
+settings.json
+
+# Downloaded game data (fetched again on the next run)
+data/
+
+# Built launcher (source is in launcher/, build with launcher\build.bat)
+*.exe
+
+# Developer helper, kept locally only
+tools/
