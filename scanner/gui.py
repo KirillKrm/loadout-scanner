@@ -15,7 +15,7 @@ LOG = os.path.join(ROOT, "output", "last_run.log")
 DEFAULT_OUTPUT = os.path.join(ROOT, "output")
 DEFAULTS = {"targets": ["characters", "weapons", "artifacts"], "min_rarity": 5, "weapon_min_rarity": 4,
             "limit": 0, "workers": 2, "debug": False, "output": ""}  # output "" = DEFAULT_OUTPUT
-KINDS = ("characters", "weapons", "artifacts")
+KINDS = ("characters", "weapons", "artifacts", "materials")
 
 
 def load_settings():

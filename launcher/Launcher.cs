@@ -18,10 +18,14 @@ static class Launcher
     static void Main()
     {
         string dir = AppDomain.CurrentDomain.BaseDirectory;
-        string python = Path.Combine(dir, ".venv", "Scripts", "pythonw.exe");
+        // A released copy carries its own Python in "runtime"; a source checkout uses ".venv".
+        string python = Path.Combine(dir, "runtime", "pythonw.exe");
+        if (!File.Exists(python))
+            python = Path.Combine(dir, ".venv", "Scripts", "pythonw.exe");
         if (!File.Exists(python))
         {
-            MessageBox.Show("Cannot find " + python + "\nKeep this file in the program folder.",
+            MessageBox.Show("Cannot find Python in the \"runtime\" or \".venv\" folder next to this file.\n"
+                            + "Keep this file in the program folder, or run install.bat first.",
                             "Loadout Scanner", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }

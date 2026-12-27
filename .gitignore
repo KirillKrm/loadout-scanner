@@ -15,3 +15,6 @@ data/
 
 # Developer helper, kept locally only
 tools/
+
+# Built release (launcher\release.bat)
+dist/

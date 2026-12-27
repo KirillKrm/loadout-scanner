@@ -29,14 +29,16 @@ CARD = (1744, 160, 2400, 1285)          # artifact details panel
 CARD_WATCH = (1744, 160, 2400, 900)     # part of it that tells two artifacts apart
 TITLE = (150, 30, 500, 95)              # "Artifacts" caption, top left
 COUNT = (2050, 30, 2410, 95)            # "Artifacts 2587/2700"
-TAB = {"weapons": (768, 64), "artifacts": (896, 64)}       # tab icons
-TAB_TITLE = {"weapons": "Weapons", "artifacts": "Artifacts"}
+TAB = {"weapons": (768, 64), "artifacts": (896, 64), "development": (1022, 64), "materials": (1278, 64)}   # tab icons
+TAB_TITLE = {"weapons": "Weapons", "artifacts": "Artifacts", "development": "Character Development Items",
+             "materials": "Materials"}
+COUNTED = ("development", "materials")  # tabs of stackable items: only a name and a count each
 SORT = (190, 1320, 610, 1390)           # "Quality" sort box under the weapon list
 GRID_Y = (215, 1290)
 COLS, COL0, COL_PITCH = 8, 153, 195.2   # left edge of first cell, distance between cells
 CELL_W, CELL_H, LABEL_H = 170, 210, 33  # LABEL = beige "+20" strip at the bottom of a cell
 BEIGE = np.array([220, 229, 233])       # BGR
-FIRST_ROW_Y = {"artifacts": 335, "weapons": 259}   # centre of the first row when the list is at its start
+FIRST_ROW_Y = {"artifacts": 335, "weapons": 259, "development": 259, "materials": 259}   # centre of the first row when the list is at its start
 GRID_TOP = 224                          # rows are clipped above this line
 ANCHOR_Y = 205                          # where the selected row's centre is scrolled to: only its
                                         # bottom stays visible, leaving room for 4 whole new rows
@@ -51,16 +53,38 @@ INV_TABS = ["Weapons", "Artifacts", "Character Development Items", "Food", "Mate
 
 
 class Game:
-    def __init__(self):
+    def __init__(self, strict=True):
         self.hwnd = win32gui.FindWindow("UnityWndClass", "Genshin Impact")
         if not self.hwnd:
             sys.exit("Game window not found. Start the game first.")
+        self.sct = mss.MSS()
+        self.measure(strict)
+
+    def measure(self, strict=True):
+        """Where the game picture is on screen and how big (it changes with the display mode)."""
         _, _, w, h = win32gui.GetClientRect(self.hwnd)
         self.ox, self.oy = win32gui.ClientToScreen(self.hwnd, (0, 0))
-        if not w or abs(w / h - 16 / 9) > 0.02:
-            sys.exit(f"Game area is {w}x{h}; only 16:9 is supported.")
+        if strict and (not w or not 1.58 <= w / h <= 1.80):
+            sys.exit(f"Game area is {w}x{h}; only 16:9 and 16:10 are supported.")
+        self.w, self.h = w, h
         self.s = w / 2560
-        self.sct = mss.MSS()
+        # The interface is laid out by width. A taller picture (16:10) gets extra room in the middle:
+        # what hangs at the bottom moves down by `extra`, what is centred by half of it.
+        self.extra = max(0.0, h / self.s - 1440) if w else 0.0
+
+    def park(self):
+        """Put the pointer on the bottom bar: a hovered cell gets a frame like the selected one."""
+        self.move(1500, 1365 + self.extra)
+
+    def card(self):
+        """The details panel, always in its 16:9 shape: on a taller screen the middle of the
+        description is cut out, so the 'Equipped' bar at the bottom is where the readers expect it."""
+        img = self.grab((CARD[0], CARD[1], CARD[2], CARD[3] + self.extra))
+        if not self.extra:
+            return img
+        height = round(CARD[3] * self.s) - round(CARD[1] * self.s)
+        cut = int(1040 * self.s)
+        return np.ascontiguousarray(np.vstack([img[:cut], img[img.shape[0] - (height - cut):]]))
 
     def focus(self):
         if win32gui.GetForegroundWindow() != self.hwnd:
@@ -102,15 +126,25 @@ class Game:
         for _ in range(abs(ticks)):
             win32api.mouse_event(win32con.MOUSEEVENTF_WHEEL, 0, 0, -120 if ticks > 0 else 120)
             time.sleep(0.008)
-        self.move(1500, 1365)   # park off the grid: a hovered cell gets a frame like the selected one
+        self.park()   # park off the grid: a hovered cell gets a frame like the selected one
+
+    def up(self, img):
+        """Small text is read less reliably: enlarge a picture taken at a low resolution to the usual size."""
+        if self.s >= 0.95:
+            return img
+        return cv2.resize(img, None, fx=1 / self.s, fy=1 / self.s, interpolation=cv2.INTER_CUBIC)
 
     def text(self, box):
-        return " ".join(t for _x, _y, t in parse.ocr_lines(self.grab(box)))
+        img = self.up(self.grab(box))
+        lines = parse.ocr_lines(img)
+        # nothing found: read the whole box as one line (enough for a caption)
+        return " ".join(t for _x, _y, t in lines) if lines else parse.rec([img])[0]
 
     # ---- opening the tab -------------------------------------------------
     def inventory_tab(self):
-        m = parse._best(self.text(TITLE), INV_TABS, 70)
-        return m
+        img = self.up(self.grab(TITLE))
+        # the caption is one line (a long one is cut by the box): read it whole first
+        return parse._best(parse.rec([img])[0], INV_TABS, 70) or parse._best(self.text(TITLE), INV_TABS, 70)
 
     def open_tab(self, kind, reopen=False):
         """Make sure Inventory > Weapons / Artifacts is showing. With `reopen`, close the inventory
@@ -214,7 +248,7 @@ class Game:
         """Confirm the list is at its start (first row at first_row_y), as it is right after the
         inventory is reopened; otherwise scroll up until it is (slow, a fallback only)."""
         at_top = lambda rows: bool(rows) and abs(rows[0] - first_row_y) <= 8
-        self.move(1500, 1365)
+        self.park()
         for n in range(150):
             if self.aborted():
                 sys.exit("Stopped by user.")
@@ -252,7 +286,8 @@ def _worker(kind, idx, raw, shape, s, keep, aliases):
     """Read one captured picture. `kind`: artifacts or weapons (an item card). Returns the card as PNG too when it is doubtful or `keep` is set."""
     img = np.frombuffer(raw, np.uint8).reshape(shape)
     _DATA["aliases"] = aliases
-    item, warn = (parse.parse_weapon if kind == "weapons" else parse.parse_card)(img, _DATA, s)
+    reader = {"weapons": parse.parse_weapon, "materials": parse.parse_material}.get(kind, parse.parse_card)
+    item, warn = reader(img, _DATA, s)
     doubt = any(not w.startswith("note: ") for w in warn)
     png = cv2.imencode(".png", img)[1].tobytes() if (doubt or keep) and item is not None else None
     return kind, idx, item, warn, png
@@ -291,7 +326,7 @@ class Run:
                 self.other += 1
                 continue
             self.items[kind][idx] = item
-            name = f"{'w' if kind == 'weapons' else ''}{idx:04d}.png"
+            name = f"{ {'weapons': 'w', 'materials': 'm'}.get(kind, '') }{idx:04d}.png"
             if self.keep:
                 (self.out_dir / f"cards_{self.stamp}").mkdir(exist_ok=True)
                 (self.out_dir / f"cards_{self.stamp}" / name).write_bytes(png)
@@ -320,6 +355,8 @@ class Run:
         for kind in ("characters", "weapons", "artifacts"):
             if kind in self.items:
                 good[kind] = [self.items[kind][i] for i in sorted(self.items[kind])]
+        if "materials" in self.items:
+            good["materials"] = {key: n for _i, (key, n) in sorted(self.items["materials"].items())}
         tmp = self.out.with_suffix(".tmp")
         tmp.write_text(json.dumps(good, indent=1), encoding="utf-8")
         tmp.replace(self.out)
@@ -335,12 +372,12 @@ def scan_grid(g, run, kind, min_rarity, progress, stopped):
     opts, log = run.opts, run.log
     g.open_tab(kind, reopen=True)
     m = re.search(r"(\d+)\s*/\s*\d+", g.text(COUNT))
-    total = int(m.group(1)) if m else None
+    total = int(m.group(1)) if m and kind not in COUNTED else None    # those tabs show the whole bag's size
     if opts.limit:
         total = min(total or opts.limit, opts.limit)
     log(f"{kind.capitalize()} to visit: {total or 'unknown'}")
     # Weapons sorted by quality come best first: once they drop below the wanted rarity, the rest do too.
-    by_quality = kind == "weapons" and bool(parse._best(g.text(SORT), ["Quality"], 70))
+    by_quality = kind == "weapons" and bool(parse._best(g.text((SORT[0], SORT[1] + g.extra, SORT[2], SORT[3] + g.extra)), ["Quality"], 70))
     g.to_top(FIRST_ROW_Y[kind], log if opts.debug else lambda m: None)
 
     visited = skipped = low_run = wanted = twins = 0
@@ -351,12 +388,14 @@ def scan_grid(g, run, kind, min_rarity, progress, stopped):
     if skip:                             # testing aid: start part-way down the list
         g.scroll(round(skip * 233.7 / 24))
         time.sleep(0.5)
-        g.move(1500, 1365)
+        g.park()
     rows, grid = g.settle()
     start = 0
     t0 = time.time()
-    run.items.setdefault(kind, {})
-    base = len(run.jobs)
+    counted = kind in COUNTED
+    store = "materials" if counted else kind
+    offset = 100000 if kind == "materials" else 0     # both stackable tabs go into one list
+    run.items.setdefault(store, {})
 
     while not stop:
         for y in rows[start:]:
@@ -376,11 +415,13 @@ def scan_grid(g, run, kind, min_rarity, progress, stopped):
                     int((np.abs(look[1:-1, 1:-1] - last_look[dy:h + dy, dx:w + dx]).max(axis=2) > 40).sum())
                     for dx in (0, 1, 2) for dy in (0, 1, 2)) <= 40 * g.s * g.s
                 last_look = look
+                if counted:              # the count is written on the cell, not on the card
+                    label = g.grab((left + 6, y + CELL_H / 2 - LABEL_H + 1, left + CELL_W - 6, y + CELL_H / 2 - 2))
                 g.click(left + CELL_W / 2, y)
                 watch = round((CARD_WATCH[3] - CARD_WATCH[1]) * g.s)
                 clicked = time.time()            # wait for the panel to show the new item...
                 end = clicked + 0.7
-                card = g.grab(CARD)
+                card = g.card()
                 parked, framed, twin = None, 0, False
                 while prev is not None and np.array_equal(card[:watch], prev) and time.time() < end:
                     # Still the old picture. Copies of one weapon have identical cards, so the panel
@@ -390,7 +431,7 @@ def scan_grid(g, run, kind, min_rarity, progress, stopped):
                     # that looks like the previous one is given less time than any other.
                     if parked is None:
                         if time.time() - clicked > (0.045 if same else max(0.05, 1.5 * lag)):
-                            g.move(1500, 1365)
+                            g.park()
                             parked = time.time()
                     elif time.time() - parked > (0.035 if same else 0.05):
                         edge = g.grab((left - 6, max(y - 40, GRID_TOP + 6), left + 1, y + 90))
@@ -400,20 +441,26 @@ def scan_grid(g, run, kind, min_rarity, progress, stopped):
                             twins += 1
                             break
                     time.sleep(0.008)
-                    card = g.grab(CARD)
+                    card = g.card()
                 if prev is not None and not np.array_equal(card[:watch], prev):
                     lag = 0.8 * lag + 0.2 * (time.time() - clicked)     # how long the game usually takes
                 end = time.time() + 0.4          # ...and to finish drawing it: two equal frames
                 while not twin and time.time() < end:
                     time.sleep(0.016)
-                    again = g.grab(CARD)
+                    again = g.card()
                     same = np.array_equal(again[:watch], card[:watch])
                     card = again
                     if same:
                         break
                 prev = card[:watch].copy()
                 visited += 1
-                if parse.count_stars(card, g.s) >= min_rarity:
+                if counted:              # the name bar of the card, with the cell's count under it
+                    bar = card[int(8 * g.s):int(70 * g.s), int(36 * g.s):int(610 * g.s)]
+                    pad = np.full((label.shape[0], bar.shape[1], 3), BEIGE, np.uint8)
+                    pad[:, :label.shape[1]] = label
+                    run.submit(store, offset + visited, np.vstack([bar, pad]))
+                    wanted += 1
+                elif parse.count_stars(card, g.s) >= min_rarity:
                     run.submit(kind, visited, card)
                     wanted, low_run = wanted + 1, 0
                 else:
@@ -438,7 +485,7 @@ def scan_grid(g, run, kind, min_rarity, progress, stopped):
         # Scroll on. The last clicked cell keeps its white frame, so we find it again afterwards
         # instead of trusting the wheel. It is scrolled almost out of view (ANCHOR_Y) so that
         # four whole new rows fit below it.
-        g.move(1500, 1365)
+        g.park()
         time.sleep(0.12)
         _r, _g, i = g.selected_row()
         if i is None:
@@ -472,7 +519,8 @@ def scan_grid(g, run, kind, min_rarity, progress, stopped):
 
     if opts.debug:
         log(f"  {twins} items had the same card as the one before; usual panel delay {lag * 1000:.0f} ms")
-    log(f"Visited {visited} {kind} ({skipped} below {min_rarity}*), {stop}, {time.time() - t0:.0f}s")
+    what = TAB_TITLE[kind].lower() if counted else f"{kind} ({skipped} below {min_rarity}*)"
+    log(f"Visited {visited} {what}, {stop}, {time.time() - t0:.0f}s")
     return stop
 
 
@@ -561,13 +609,14 @@ def scan_characters(g, run, progress, stopped):
 
     def attributes(i, head):
         chars.append([head[0], head[1], None])
-        img = still(ATTR)
-        name, text = parse.rec([parse._tight(img[:int(75 * g.s)], True, g.s), img[int(105 * g.s):]])
+        img = g.up(still(ATTR))
+        s = g.s if g.s >= 0.95 else 1.0
+        name, text = parse.rec([parse._tight(img[:int(75 * s)], True, s), img[int(105 * s):]])
         level = parse._level_pair(text)
         for _ in range(4):               # not readable: ask the thorough reader, on a fresh picture
             if level:
                 break
-            level = next((p for _x, _y, line in parse.ocr_lines(g.grab(ATTR)) if (p := parse._level_pair(line))), None)
+            level = next((p for _x, _y, line in parse.ocr_lines(g.up(g.grab(ATTR))) if (p := parse._level_pair(line))), None)
         name = name.strip()
         while name and not name[-1].isalnum():       # decoration read as punctuation
             name = name[:-1].rstrip()
@@ -581,7 +630,7 @@ def scan_characters(g, run, progress, stopped):
         end = time.time() + 1.5
         n = last = None
         while time.time() < end:         # two looks in a row must agree: the icons fade in
-            n = parse.count_constellations(g.grab(CONSTELLATIONS), g.s)
+            n = parse.count_constellations(g.grab((CONSTELLATIONS[0], CONSTELLATIONS[1] + g.extra / 2, CONSTELLATIONS[2], CONSTELLATIONS[3] + g.extra / 2)), g.s)
             if n is not None and n == last:
                 break
             last = n
@@ -590,11 +639,11 @@ def scan_characters(g, run, progress, stopped):
             chars[i][2] = n
 
     def talent_levels(i, head):
-        now = parse.parse_talents(still(TALENTS))
+        now = parse.parse_talents(g.up(still(TALENTS)))
         for _ in range(4):               # three levels are expected; otherwise look again
             if len(now[1]) == 3:
                 break
-            now = parse.parse_talents(g.grab(TALENTS))
+            now = parse.parse_talents(g.up(g.grab(TALENTS)))
         run.pages["talents"][i] = now
 
     def timed(page, handle, expect):
@@ -682,7 +731,7 @@ def scan(opts, log=print, progress=lambda done, total: None, should_stop=lambda:
     """Run a scan. `opts` has targets, min_rarity, weapon_min_rarity, limit, workers, debug, output.
     Returns the saved file path (or None)."""
     pydirectinput.PAUSE = 0.05
-    targets = [k for k in ("characters", "weapons", "artifacts")
+    targets = [k for k in ("characters", "weapons", "artifacts", "materials")
                if k in (getattr(opts, "targets", None) or ["artifacts"])]
     data = gamedata.load()
     log(f"Game data: {len(data['sets'])} sets, {len(data['characters'])} characters, {len(data['weapons'])} weapons")
@@ -706,6 +755,10 @@ def scan(opts, log=print, progress=lambda done, total: None, should_stop=lambda:
                 log(f"Note: '{name}' is {key}")
             stop = "stopped by user" if halted else ""
             run.save()
+        elif kind == "materials":
+            for tab in COUNTED:
+                if stop != "stopped by user":
+                    stop = scan_grid(g, run, tab, 0, progress, stopped)
         else:
             rarity = opts.min_rarity if kind == "artifacts" else getattr(opts, "weapon_min_rarity", 4)
             stop = scan_grid(g, run, kind, rarity, progress, stopped)

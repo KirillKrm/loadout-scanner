@@ -39,6 +39,7 @@ def load(refresh: bool = True) -> dict:
                 "sets": {n: good_key(n) for n in _fetch("reliquary")},
                 "characters": {n: good_key(n) for n in _fetch("avatar")},
                 "weapons": {n: good_key(n) for n in _fetch("weapon")},
+                "materials": {n: good_key(n) for n in _fetch("material")},
             }
             CACHE.parent.mkdir(exist_ok=True)
             CACHE.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
@@ -49,6 +50,7 @@ def load(refresh: bool = True) -> dict:
             print(f"[data] download failed ({e}); using cache")
     data = json.loads(CACHE.read_text(encoding="utf-8"))
     data.setdefault("weapons", {})
+    data.setdefault("materials", {})
     return data
 
 

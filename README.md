@@ -8,7 +8,12 @@ This is an unofficial fan-made tool, not affiliated with or endorsed by HoYovers
 
 ## Installation
 
-Windows 10 or 11 with Python 3.13. In the program folder:
+**Ready-made copy (no Python needed).** Unpack `LoadoutScanner.zip` anywhere and start
+`Loadout Scanner.exe`. The archive carries its own Python and all packages. It is built from this
+repository with `launcher\release.bat` (result: `dist\LoadoutScanner.zip`).
+
+**From source.** Windows 10 or 11 with Python 3.13: double-click `install.bat`. It creates `.venv`,
+installs the packages from `requirements.txt` and builds `Loadout Scanner.exe`. By hand:
 
 ```
 python -m venv .venv
@@ -16,15 +21,13 @@ python -m venv .venv
 launcher\build.bat
 ```
 
-The last line builds `Loadout Scanner.exe`; without it, start the program with `Loadout Scanner.bat`.
-
 The scanner works by taking screenshots and sending clicks and key presses to the game. It does not read
 or change the game's memory or files, but automated input is against the game's terms of service: use it
 at your own risk.
 
 ## Running
 
-1. Start Genshin Impact (16:9, English interface).
+1. Start Genshin Impact with the English interface (see *Display modes* below).
 2. Double-click `Loadout Scanner.exe` (or `Loadout Scanner.bat`) and approve the administrator prompt
    (the game runs elevated, so Windows blocks clicks from ordinary programs).
 3. Tick what to scan, choose the settings and press **Start scan**. The scanner opens the character
@@ -37,6 +40,12 @@ written every 10 seconds during the scan, so what was scanned is kept.
 
 Without the window: `scan.bat --scan weapons,artifacts --limit 40 --min-rarity 4 --output D:\scans --debug`.
 
+## Display modes
+
+The game picture must be 16:9 or 16:10, fullscreen, borderless or windowed. Checked on 2560x1440,
+1920x1080, 1366x768 (16:9) and 1920x1200, 1280x800 (16:10); other sizes of the same shapes, such as
+1600x900, 1280x720 or 1680x1050, use the same layout. 4:3 and 5:4 modes and ultrawide screens are not supported.
+
 ## What is scanned
 
 - **Characters** - level, ascension, constellations and the three talent levels. The scanner goes through
@@ -45,6 +54,8 @@ Without the window: `scan.bat --scan weapons,artifacts --limit 40 --min-rarity 4
 - **Weapons** - name, level, ascension, refinement, lock and who holds it. With the list sorted by
   quality (the game's default) the scan stops as soon as the weapons drop below the minimum rarity.
 - **Artifacts** - set, slot, level, rarity, main stat, substats (also unactivated ones), lock and wearer.
+  Artifacts made with a Sanctifying Elixir are marked `elixirCrafted`.
+- **Materials** - every item and its count on the Character Development Items and Materials tabs.
 
 Characters are scanned first: a character you named yourself (the Traveler, the Wanderer, a Manekin) is
 recognised by its talents, and the name is then understood on weapons and artifacts too. Without a
@@ -52,7 +63,7 @@ character scan such a wearer is taken to be the Traveler.
 
 ## Settings
 
-- **Scan** - characters, weapons, artifacts.
+- **Scan** - characters, weapons, artifacts, materials.
 - **Artifacts: minimum rarity**, **Weapons: minimum rarity** - items with fewer stars are skipped.
 - **Items to visit** - of each kind, for a test run; 0 scans everything.
 - **Save results to** - folder for the result file (default: `output` next to the program).

@@ -384,6 +384,26 @@ def parse_weapon(card, data, s=1.0):
     return wpn, warn + ([note] if note else [])
 
 
+def parse_material(img, data, s=1.0):
+    """A stackable item: `img` is the name bar of its card with the count label of its cell
+    underneath. Returns ((GOOD key, count), warnings)."""
+    split = int(70 * s) - int(8 * s)
+    bar, label = img[:split], img[split:]
+    names = _rows_of_text(bar, bar.min(axis=2) > 225, s) or [bar]     # long names take two lines
+    texts = rec(names + [_tight(label, False, s)])
+    name, warn = " ".join(texts[:-1]).strip(), []
+    if (m := _best(name, data.get("materials", {}), 85)):
+        key = data["materials"][m]
+    elif len(name) >= 3:
+        key = good_key(name)             # fish, gadgets and the like are not in the downloaded list
+    else:
+        return None, []
+    digits = re.sub(r"[^0-9]", "", texts[-1].replace("O", "0").replace("o", "0").replace("l", "1").replace("I", "1"))
+    if not digits:
+        warn.append(f"count not read ('{texts[-1]}')")
+    return (key, int(digits or 0)), warn
+
+
 # ---- character screen ------------------------------------------------------------------------
 ELEMENTS = ["Pyro", "Hydro", "Cryo", "Electro", "Anemo", "Geo", "Dendro"]
 # Centres of the six constellation icons inside the CONSTELLATIONS capture (see scan.py)
