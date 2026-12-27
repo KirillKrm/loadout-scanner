@@ -32,7 +32,19 @@ class App:
         root.title("Loadout Scanner")
         try:                             # our own icon in the title bar and on the taskbar
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("LoadoutScanner")
-            root.iconbitmap(default=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "icon.ico"))
+            icon = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "icon.ico")
+            root.iconbitmap(default=icon)
+            # The taskbar shows the window's "big" icon at 3/4 of its nominal size. Hand it the picture
+            # drawn for exactly that size (24 px at 100% scaling) instead of a shrunken 32 px one.
+            root.update_idletasks()
+            user32 = ctypes.windll.user32
+            user32.LoadImageW.restype = user32.GetParent.restype = ctypes.c_void_p
+            user32.SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p]
+            hwnd = user32.GetParent(root.winfo_id())
+            for which, size in ((1, user32.GetSystemMetrics(11) * 3 // 4), (0, user32.GetSystemMetrics(49))):
+                handle = user32.LoadImageW(None, icon, 1, size, size, 0x10)      # IMAGE_ICON, LR_LOADFROMFILE
+                if handle:
+                    user32.SendMessageW(hwnd, 0x80, which, handle)               # WM_SETICON
         except Exception:
             pass
         root.minsize(680, 560)
