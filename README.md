@@ -56,7 +56,8 @@ The game picture must be 16:9 or 16:10, fullscreen, borderless or windowed. Chec
   quality (the game's default) the scan stops as soon as the weapons drop below the minimum rarity.
 - **Artifacts** - set, slot, level, rarity, main stat, substats (also unactivated ones), lock and wearer.
   Artifacts made with a Sanctifying Elixir are marked `elixirCrafted`.
-- **Materials** - every item and its count on the Character Development Items and Materials tabs.
+- **Character development items**, **Materials** - every item and its count on the inventory tab of
+  that name. Both go into the `materials` list of the result file.
 
 Characters are scanned first: a character you named yourself (the Traveler, the Wanderer, a Manekin) is
 recognised by its talents, and the name is then understood on weapons and artifacts too. Without a
@@ -64,9 +65,8 @@ character scan such a wearer is taken to be the Traveler.
 
 ## Settings
 
-- **Scan** - characters, weapons, artifacts, materials.
+- **Scan** - characters, weapons, artifacts, character development items, materials.
 - **Artifacts: minimum rarity**, **Weapons: minimum rarity** - items with fewer stars are skipped.
-- **Items to visit** - of each kind, for a test run; 0 scans everything.
 - **Save results to** - folder for the result file (default: `output` next to the program).
 
 ## New sets, weapons and characters

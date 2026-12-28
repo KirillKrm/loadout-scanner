@@ -1,6 +1,6 @@
 """Scan characters, weapons and artifacts in the game and export GOOD JSON for import into an optimizer.
 
-Run:  python -m scanner.scan [--scan characters,weapons,artifacts] [--min-rarity 5] [--limit N] [--output FOLDER]
+Run:  python -m scanner.scan [--scan characters,weapons,artifacts,development,materials] [--min-rarity 5] [--limit N] [--output FOLDER]
 Stop: press F8, hold the right mouse button, or switch away from the game. What was scanned is still saved.
 All coordinates below are for a 2560x1440 client area and are scaled to the real one (16:9 only).
 """
@@ -731,7 +731,7 @@ def scan(opts, log=print, progress=lambda done, total: None, should_stop=lambda:
     """Run a scan. `opts` has targets, min_rarity, weapon_min_rarity, limit, workers, debug, output.
     Returns the saved file path (or None)."""
     pydirectinput.PAUSE = 0.05
-    targets = [k for k in ("characters", "weapons", "artifacts", "materials")
+    targets = [k for k in ("characters", "weapons", "artifacts", "development", "materials")
                if k in (getattr(opts, "targets", None) or ["artifacts"])]
     data = gamedata.load()
     log(f"Game data: {len(data['sets'])} sets, {len(data['characters'])} characters, {len(data['weapons'])} weapons")
@@ -746,7 +746,7 @@ def scan(opts, log=print, progress=lambda done, total: None, should_stop=lambda:
     for kind in targets:
         if stop == "stopped by user":
             break
-        log(f"--- {kind.capitalize()} ---")
+        log(f"--- {TAB_TITLE[kind] if kind in COUNTED else kind.capitalize()} ---")
         if kind == "characters":
             chars, halted = scan_characters(g, run, progress, stopped)
             run.collect(wait=True)       # only a few seconds; later items need the learnt names
@@ -755,10 +755,8 @@ def scan(opts, log=print, progress=lambda done, total: None, should_stop=lambda:
                 log(f"Note: '{name}' is {key}")
             stop = "stopped by user" if halted else ""
             run.save()
-        elif kind == "materials":
-            for tab in COUNTED:
-                if stop != "stopped by user":
-                    stop = scan_grid(g, run, tab, 0, progress, stopped)
+        elif kind in COUNTED:
+            stop = scan_grid(g, run, kind, 0, progress, stopped)
         else:
             rarity = opts.min_rarity if kind == "artifacts" else getattr(opts, "weapon_min_rarity", 4)
             stop = scan_grid(g, run, kind, rarity, progress, stopped)
@@ -783,7 +781,8 @@ def scan(opts, log=print, progress=lambda done, total: None, should_stop=lambda:
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--scan", default="characters,weapons,artifacts",
-                    help="what to scan, comma separated (default: characters,weapons,artifacts)")
+                    help="what to scan, comma separated: characters, weapons, artifacts, development, materials "
+                         "(default: characters,weapons,artifacts)")
     ap.add_argument("--min-rarity", type=int, default=5, help="skip artifacts below this many stars (default 5)")
     ap.add_argument("--weapon-min-rarity", type=int, default=4, help="skip weapons below this many stars (default 4)")
     ap.add_argument("--limit", type=int, default=0, help="visit only the first N of each kind (for a test run)")

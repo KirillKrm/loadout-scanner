@@ -14,8 +14,9 @@ SETTINGS = os.path.join(ROOT, "settings.json")
 LOG = os.path.join(ROOT, "output", "last_run.log")
 DEFAULT_OUTPUT = os.path.join(ROOT, "output")
 DEFAULTS = {"targets": ["characters", "weapons", "artifacts"], "min_rarity": 5, "weapon_min_rarity": 4,
-            "limit": 0, "workers": 2, "debug": False, "output": ""}  # output "" = DEFAULT_OUTPUT
-KINDS = ("characters", "weapons", "artifacts", "materials")
+            "workers": 2, "debug": False, "output": ""}  # output "" = DEFAULT_OUTPUT
+KINDS = {"characters": "Characters", "weapons": "Weapons", "artifacts": "Artifacts",
+         "development": "Character development items", "materials": "Materials"}
 
 
 def load_settings():
@@ -47,7 +48,7 @@ class App:
                     user32.SendMessageW(hwnd, 0x80, which, handle)               # WM_SETICON
         except Exception:
             pass
-        root.minsize(680, 560)
+        root.minsize(880, 560)
         s = load_settings()
         pad = {"padx": 10, "pady": 4}
         box = ttk.LabelFrame(root, text="Settings")
@@ -56,18 +57,15 @@ class App:
         self.targets = {k: tk.BooleanVar(value=k in s["targets"]) for k in KINDS}
         what = ttk.Frame(box)
         for k in KINDS:
-            ttk.Checkbutton(what, text=k.capitalize(), variable=self.targets[k]).pack(side="left", padx=(0, 14))
+            ttk.Checkbutton(what, text=KINDS[k], variable=self.targets[k]).pack(side="left", padx=(0, 14))
         self.rarity = tk.IntVar(value=s["min_rarity"])
         self.weapon_rarity = tk.IntVar(value=s["weapon_min_rarity"])
-        self.limit = tk.IntVar(value=s["limit"])
         self.output = tk.StringVar(value=s["output"] or DEFAULT_OUTPUT)
         stars = lambda var: ttk.Combobox(box, textvariable=var, values=(3, 4, 5), width=6, state="readonly")
         rows = [
             ("Scan", what, ""),
             ("Artifacts: minimum rarity", stars(self.rarity), "artifacts with fewer stars are skipped"),
             ("Weapons: minimum rarity", stars(self.weapon_rarity), "weapons with fewer stars are skipped"),
-            ("Items to visit", ttk.Entry(box, textvariable=self.limit, width=9),
-             "of each kind; 0 = everything"),
         ]
         for r, (label, widget, hint) in enumerate(rows):
             ttk.Label(box, text=label).grid(row=r, column=0, sticky="w", **pad)
@@ -117,8 +115,7 @@ class App:
                 return default
         return {"targets": [k for k in KINDS if self.targets[k].get()],
                 "min_rarity": num(self.rarity, 1, 5, 5), "weapon_min_rarity": num(self.weapon_rarity, 3, 5, 4),
-                "limit": num(self.limit, 0, 99999, 0),
-                "workers": 2, "debug": False,
+                "limit": 0, "workers": 2, "debug": False,
                 "output": os.path.normpath(self.output.get().strip() or DEFAULT_OUTPUT)}
 
     def browse(self):
