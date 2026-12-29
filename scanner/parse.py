@@ -1,7 +1,9 @@
 """Turn captured pieces of the game screen (BGR images) into GOOD artifacts, weapons and characters.
 An item card is 656x1125 at 1440p scale."""
 import re
+from pathlib import Path
 
+import cv2
 import numpy as np
 from rapidfuzz import fuzz, process
 
@@ -398,10 +400,74 @@ def parse_material(img, data, s=1.0):
         key = good_key(name)             # fish, gadgets and the like are not in the downloaded list
     else:
         return None, []
-    digits = re.sub(r"[^0-9]", "", texts[-1].replace("O", "0").replace("o", "0").replace("l", "1").replace("I", "1"))
-    if not digits:
-        warn.append(f"count not read ('{texts[-1]}')")
-    return (key, int(digits or 0)), warn
+    count, note = _count(texts[-1])
+    sure = read_digits(label, s)         # the shapes of the digits, when clear, beat the text reader
+    return (key, count if sure is None else sure), warn + ([] if sure is not None else note)
+
+
+def _count(text):
+    digits = re.sub(r"[^0-9]", "", text.replace("O", "0").replace("o", "0").replace("l", "1").replace("I", "1"))
+    return int(digits or 0), ([] if digits else [f"count not read ('{text}')"])
+
+
+DIGITS = Path(__file__).resolve().parent.parent / "assets" / "digits.npy"   # the ten digits of the game's font
+GLYPH = (24, 20)                         # digits are compared at this height and width
+SCALES = (0.5, 0.534, 0.6, 0.667, 0.75, 0.8, 1.0, 1.25, 1.5)   # one set of digit shapes per screen scale
+_digits = None
+
+
+def _glyphs(label, s=1.0):
+    """The characters of a dark number on a light label, left to right, each at GLYPH size."""
+    dark = label.max(axis=2) < 150
+    ink = 255 - label.max(axis=2).astype(np.float32)
+    runs, start = [], None
+    for x, on in enumerate(np.append(dark.any(axis=0), False)):
+        if on and start is None:
+            start = x
+        elif not on and start is not None:
+            runs.append((start, x))
+            start = None
+    out = []
+    for a, b in runs:
+        rows = np.where(dark[:, a:b].any(axis=1))[0]
+        if rows[-1] - rows[0] < 10 * s:              # a speck of the label's pattern, not a digit
+            continue
+        n = max(1, round((b - a) / (14.5 * s))) if b - a > 20 * s else 1    # digits that touch: cut evenly
+        for i in range(n):
+            x0, x1 = a + (b - a) * i // n, a + (b - a) * (i + 1) // n
+            g = ink[rows[0]:rows[-1] + 1, x0:x1]
+            w = min(GLYPH[1], max(1, round(g.shape[1] * GLYPH[0] / g.shape[0])))
+            g = cv2.resize(g, (w, GLYPH[0]), interpolation=cv2.INTER_AREA if g.shape[0] > GLYPH[0] else cv2.INTER_LINEAR)
+            canvas = np.zeros(GLYPH, np.float32)
+            canvas[:, (GLYPH[1] - w) // 2:(GLYPH[1] - w) // 2 + w] = g
+            out.append(canvas)
+    return out
+
+
+def read_digits(label, s=1.0):
+    """The number on a cell's label, told by the shape of each digit; None when a shape is unclear.
+    Far more dependable on these few small characters than general text recognition."""
+    global _digits
+    if _digits is None:
+        _digits = np.load(DIGITS).astype(np.float32).reshape(len(SCALES), 10, -1) if DIGITS.exists() else False
+    glyphs = _glyphs(label, s)
+    if _digits is False or not 1 <= len(glyphs) <= 5:
+        return None
+    shapes = _digits[int(np.argmin([abs(s - v) for v in SCALES]))]
+    text = ""
+    for g in glyphs:
+        d = np.sqrt(((shapes - g.reshape(-1)) ** 2).mean(axis=1))
+        first, second = np.argsort(d)[:2]
+        if d[first] > 45 or d[second] - d[first] < 5:
+            return None
+        text += str(first)
+    return int(text)
+
+
+def read_count(label, s=1.0):
+    """The number on the label of an inventory cell -> (count, warnings)."""
+    n = read_digits(label, s)
+    return (n, []) if n is not None else _count(rec([_tight(label, False, s)])[0])
 
 
 # ---- character screen ------------------------------------------------------------------------

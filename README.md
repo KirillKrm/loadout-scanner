@@ -57,7 +57,10 @@ The game picture must be 16:9 or 16:10, fullscreen, borderless or windowed. Chec
 - **Artifacts** - set, slot, level, rarity, main stat, substats (also unactivated ones), lock and wearer.
   Artifacts made with a Sanctifying Elixir are marked `elixirCrafted`.
 - **Character development items**, **Materials** - every item and its count on the inventory tab of
-  that name. Both go into the `materials` list of the result file.
+  that name. Both go into the `materials` list of the result file. Items are told by their icons, so
+  most need no click: the icons are downloaded once (about 4 MB). An item whose icon is not recognised
+  is clicked and read by name, and what its cell looked like is remembered for the next scan. Items
+  missing from the downloaded list (fish, bait) are clicked every time.
 
 Characters are scanned first: a character you named yourself (the Traveler, the Wanderer, a Manekin) is
 recognised by its talents, and the name is then understood on weapons and artifacts too. Without a

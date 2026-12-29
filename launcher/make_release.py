@@ -51,7 +51,8 @@ def main():
     shutil.copytree(ROOT / "scanner", OUT / "scanner", ignore=skip_everywhere)
     shutil.copytree(ROOT / "assets", OUT / "assets")
     if (ROOT / "data").exists():                  # game data fetched so far: lets the first run work offline
-        shutil.copytree(ROOT / "data", OUT / "data")
+        # without learned.npz: how cells looked on this computer's screen
+        shutil.copytree(ROOT / "data", OUT / "data", ignore=shutil.ignore_patterns("learned.npz", "*.tmp*"))
     for name in ("Loadout Scanner.exe", "README.md", "LICENSE"):
         shutil.copy2(ROOT / name, OUT / name)
 

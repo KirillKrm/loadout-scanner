@@ -29,17 +29,28 @@ def _fetch(kind: str) -> list[str]:
     return sorted({v["name"] for v in _get(kind)["items"].values() if v.get("name")})
 
 
+def _icons(materials: list[dict]) -> dict:
+    """{icon name: item key} for the stackable items. An icon that several items share tells nothing."""
+    owners = {}
+    for v in materials:
+        if v.get("name") and v.get("icon"):
+            owners.setdefault(v["icon"], set()).add(good_key(v["name"]))
+    return {icon: keys.pop() for icon, keys in sorted(owners.items()) if len(keys) == 1}
+
+
 def load(refresh: bool = True) -> dict:
-    """Return {"sets": {name: key}, "characters": {name: key}, "weapons": {name: key}};
-    falls back to the cache offline."""
+    """Return {"sets": {name: key}, "characters": {name: key}, "weapons": {name: key},
+    "materials": {name: key}, "icons": {icon name: material key}}; falls back to the cache offline."""
     if refresh:
         try:
+            materials = list(_get("material")["items"].values())
             data = {
                 "fetched": time.strftime("%Y-%m-%d %H:%M"),
                 "sets": {n: good_key(n) for n in _fetch("reliquary")},
                 "characters": {n: good_key(n) for n in _fetch("avatar")},
                 "weapons": {n: good_key(n) for n in _fetch("weapon")},
-                "materials": {n: good_key(n) for n in _fetch("material")},
+                "materials": {n: good_key(n) for n in sorted({v["name"] for v in materials if v.get("name")})},
+                "icons": _icons(materials),
             }
             CACHE.parent.mkdir(exist_ok=True)
             CACHE.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
@@ -51,6 +62,7 @@ def load(refresh: bool = True) -> dict:
     data = json.loads(CACHE.read_text(encoding="utf-8"))
     data.setdefault("weapons", {})
     data.setdefault("materials", {})
+    data.setdefault("icons", {})
     return data
 
 

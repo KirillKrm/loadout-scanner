@@ -22,7 +22,7 @@ import win32api
 import win32con
 import win32gui
 
-from . import gamedata, parse
+from . import gamedata, icons, parse
 
 ROOT = Path(__file__).resolve().parent.parent
 CARD = (1744, 160, 2400, 1285)          # artifact details panel
@@ -40,6 +40,7 @@ CELL_W, CELL_H, LABEL_H = 170, 210, 33  # LABEL = beige "+20" strip at the botto
 BEIGE = np.array([220, 229, 233])       # BGR
 FIRST_ROW_Y = {"artifacts": 335, "weapons": 259, "development": 259, "materials": 259}   # centre of the first row when the list is at its start
 GRID_TOP = 224                          # rows are clipped above this line
+LIST_BOTTOM = 1272                      # and below this one
 ANCHOR_Y = 205                          # where the selected row's centre is scrolled to: only its
                                         # bottom stays visible, leaving room for 4 whole new rows
 # Character screen (key C)
@@ -263,6 +264,20 @@ class Game:
             time.sleep(0.8)              # the list bounces at its end; let it come to rest
         sys.exit("Could not scroll the list to the top.")
 
+    def select(self, left, y):
+        """Click a cell only to have the game frame it. Returns whether the frame appeared."""
+        for _ in range(3):
+            self.click(left + CELL_W / 2, y)
+            time.sleep(0.06)             # moved away at once, the click would land at the new place
+            self.park()
+            end = time.time() + 0.5
+            while time.time() < end:
+                time.sleep(0.03)
+                edge = self.grab((left - 6, max(y - 40, GRID_TOP + 6), left + 1, y + 90))
+                if (edge.min(axis=2) > 243).any(axis=1).mean() > 0.8:
+                    return True
+        return False
+
     def selected_row(self):
         rows, grid = self.rows()
         for i, y in enumerate(rows):
@@ -282,12 +297,22 @@ def _worker_init():
     _DATA = gamedata.load(refresh=False)
 
 
-def _worker(kind, idx, raw, shape, s, keep, aliases):
-    """Read one captured picture. `kind`: artifacts or weapons (an item card). Returns the card as PNG too when it is doubtful or `keep` is set."""
+def _label(cell, s):
+    """The strip with the count at the bottom of a cell."""
+    return cell[round((CELL_H - LABEL_H + 1) * s):round((CELL_H - 2) * s), round(6 * s):round((CELL_W - 6) * s)]
+
+
+def _worker(kind, idx, raw, shape, s, keep, aliases, key=None):
+    """Read one captured picture: an item card, or (with `key`) the cell of a stackable item that was
+    recognised by its icon. Returns the picture as PNG too when it is doubtful or `keep` is set."""
     img = np.frombuffer(raw, np.uint8).reshape(shape)
     _DATA["aliases"] = aliases
-    reader = {"weapons": parse.parse_weapon, "materials": parse.parse_material}.get(kind, parse.parse_card)
-    item, warn = reader(img, _DATA, s)
+    if key:
+        count, warn = parse.read_count(_label(img, s), s)
+        item = (key, count)
+    else:
+        reader = {"weapons": parse.parse_weapon, "materials": parse.parse_material}.get(kind, parse.parse_card)
+        item, warn = reader(img, _DATA, s)
     doubt = any(not w.startswith("note: ") for w in warn)
     png = cv2.imencode(".png", img)[1].tobytes() if (doubt or keep) and item is not None else None
     return kind, idx, item, warn, png
@@ -310,11 +335,13 @@ class Run:
         self.pages = {"attr": {}, "talents": {}}
         self.notes, self.info, self.other = [], {}, 0
         self.aliases = {}                  # player-chosen character names -> location key
+        self.matcher = None                # recognises stackable items by their icons
+        self.unsure, self.learned, self.listed = {}, [], set()   # cells it did not know; what they turned out to be
         self.saved_at = time.time()
 
-    def submit(self, kind, idx, img):
+    def submit(self, kind, idx, img, key=None):
         self.jobs.append(self.pool.submit(_worker, kind, idx, img.tobytes(), img.shape, self.s, self.keep,
-                                          self.aliases))
+                                          self.aliases, key))
 
     def collect(self, wait=False, progress=lambda done, total: None):
         """Take in finished recognition jobs (they finish roughly in order)."""
@@ -326,6 +353,9 @@ class Run:
                 self.other += 1
                 continue
             self.items[kind][idx] = item
+            look = self.unsure.pop(idx, None) if kind == "materials" else None
+            if look is not None and item[0] in self.listed and not warn:
+                self.learned.append((item[0], look))     # a name from the game's list: no misreading to remember
             name = f"{ {'weapons': 'w', 'materials': 'm'}.get(kind, '') }{idx:04d}.png"
             if self.keep:
                 (self.out_dir / f"cards_{self.stamp}").mkdir(exist_ok=True)
@@ -343,6 +373,14 @@ class Run:
         self.collect()
         if not any(self.items.values()):
             return None
+        bag, first = {}, {}
+        for idx, (key, n) in sorted(self.items.get("materials", {}).items()):
+            # A full stack (9999) is followed by another of the same item. Anything else found twice
+            # was more likely read wrongly, or read twice.
+            if final and key in first and 9999 not in (n, first[key][1]):
+                self.notes.append(f"material #{idx % 100000}: {key} was already found as #{first[key][0] % 100000}")
+            first.setdefault(key, (idx, n))
+            bag[key] = bag.get(key, 0) + n
         if final:
             seen = {}
             arts = self.items.get("artifacts", {})
@@ -356,7 +394,7 @@ class Run:
             if kind in self.items:
                 good[kind] = [self.items[kind][i] for i in sorted(self.items[kind])]
         if "materials" in self.items:
-            good["materials"] = {key: n for _i, (key, n) in sorted(self.items["materials"].items())}
+            good["materials"] = bag
         tmp = self.out.with_suffix(".tmp")
         tmp.write_text(json.dumps(good, indent=1), encoding="utf-8")
         tmp.replace(self.out)
@@ -367,21 +405,23 @@ class Run:
 
 
 def scan_grid(g, run, kind, min_rarity, progress, stopped):
-    """Walk the Weapons or Artifacts list, clicking every item and handing its card to the readers.
-    Returns why it ended."""
+    """Walk a list of the inventory, clicking every item and handing its card to the readers.
+    Stackable items are told by their icons where possible, without a click. Returns why it ended."""
     opts, log = run.opts, run.log
     g.open_tab(kind, reopen=True)
     m = re.search(r"(\d+)\s*/\s*\d+", g.text(COUNT))
     total = int(m.group(1)) if m and kind not in COUNTED else None    # those tabs show the whole bag's size
     if opts.limit:
         total = min(total or opts.limit, opts.limit)
-    log(f"{kind.capitalize()} to visit: {total or 'unknown'}")
+    log(f"{TAB_TITLE[kind]} to visit: {total or 'unknown'}")
     # Weapons sorted by quality come best first: once they drop below the wanted rarity, the rest do too.
     by_quality = kind == "weapons" and bool(parse._best(g.text((SORT[0], SORT[1] + g.extra, SORT[2], SORT[3] + g.extra)), ["Quality"], 70))
     g.to_top(FIRST_ROW_Y[kind], log if opts.debug else lambda m: None)
 
-    visited = skipped = low_run = wanted = twins = 0
+    visited = skipped = low_run = wanted = twins = by_name = 0
     prev = last_look = None
+    framed_at = last_cell = None         # the cell the game has framed, and the last one handled
+    watch = round((CARD_WATCH[3] - CARD_WATCH[1]) * g.s)
     lag = 0.05
     px_per_tick, stop = 24.0, ""         # measured: one wheel tick = 24 px at 1440p; refined as we go
     skip = getattr(opts, "skip_rows", 0)
@@ -398,10 +438,14 @@ def scan_grid(g, run, kind, min_rarity, progress, stopped):
     run.items.setdefault(store, {})
 
     while not stop:
-        for y in rows[start:]:
+        for ri, y in enumerate(rows[start:], start):
             if y < GRID_TOP + 20:        # cut off at the top: cannot be clicked
                 continue
             present, _sel = g.cells(grid, y)
+            if counted and ri == len(rows) - 1 and last_cell and y + CELL_H / 2 > LIST_BOTTOM - 2:
+                # The bottom row is cut off by the edge of the list, its counts with it. Leave it for
+                # the next page, where it is whole (unless this page would then be empty).
+                break
             for c in present:
                 if stopped():
                     stop = "stopped by user"
@@ -415,10 +459,39 @@ def scan_grid(g, run, kind, min_rarity, progress, stopped):
                     int((np.abs(look[1:-1, 1:-1] - last_look[dy:h + dy, dx:w + dx]).max(axis=2) > 40).sum())
                     for dx in (0, 1, 2) for dy in (0, 1, 2)) <= 40 * g.s * g.s
                 last_look = look
+                last_cell = (left, y)
+                cell = None
+                if counted:
+                    box = (left, y - CELL_H / 2 - icons.MARGIN, left + CELL_W, y + CELL_H / 2 + icons.MARGIN)
+                    cell = icons.align(g.grab(box), g.s)
+                    # The icon may say what it is; then only the count is read.
+                    key = run.matcher.match(cell, g.s) if run.matcher and cell is not None else None
+                    if key is None and run.matcher:      # icons are drawn a moment after a scroll: look once more
+                        time.sleep(0.1)
+                        cell = icons.align(g.grab(box), g.s)
+                        key = run.matcher.match(cell, g.s) if cell is not None else None
+                    if run.keep and cell is not None:
+                        (run.out_dir / f"cells_{run.stamp}").mkdir(exist_ok=True)
+                        cv2.imwrite(str(run.out_dir / f"cells_{run.stamp}" / f"m{offset + visited + 1:04d}.png"), cell)
+                    if key:
+                        visited, wanted, last_look = visited + 1, wanted + 1, None
+                        run.submit(store, offset + visited, cell, key)
+                        progress(visited, total)
+                        if visited % 20 == 0:
+                            log(f"  {visited}/{total or '?'}  ({visited / (time.time() - t0):.1f}/s)")
+                        if total and visited >= total:
+                            stop = "done"
+                            break
+                        continue
                 if counted:              # the count is written on the cell, not on the card
-                    label = g.grab((left + 6, y + CELL_H / 2 - LABEL_H + 1, left + CELL_W - 6, y + CELL_H / 2 - 2))
+                    label = _label(cell, g.s) if cell is not None else \
+                        g.grab((left + 6, y + CELL_H / 2 - LABEL_H + 1, left + CELL_W - 6, y + CELL_H / 2 - 2))
+                    prev = g.card()[:watch].copy()   # cells in between were not clicked: this is what the panel shows now
+                    by_name += 1
+                    if run.matcher and cell is not None:
+                        run.unsure[offset + visited + 1] = icons.crop(cell, g.s)
                 g.click(left + CELL_W / 2, y)
-                watch = round((CARD_WATCH[3] - CARD_WATCH[1]) * g.s)
+                framed_at = (left, y)
                 clicked = time.time()            # wait for the panel to show the new item...
                 end = clicked + 0.7
                 card = g.card()
@@ -482,6 +555,12 @@ def scan_grid(g, run, kind, min_rarity, progress, stopped):
         if time.time() - run.saved_at > 10:
             run.save()
 
+        if last_cell and last_cell != framed_at:       # nothing was clicked lately: frame the last cell to find it after the scroll
+            if not g.select(*last_cell):
+                stop = "could not select a cell"
+                break
+            framed_at, last_look = last_cell, None
+
         # Scroll on. The last clicked cell keeps its white frame, so we find it again afterwards
         # instead of trusting the wheel. It is scrolled almost out of view (ANCHOR_Y) so that
         # four whole new rows fit below it.
@@ -510,7 +589,7 @@ def scan_grid(g, run, kind, min_rarity, progress, stopped):
             log(f"  scroll {ticks} (back {back}), moved {moved:.0f}: rows {[round(r) for r in rows]}, selected {i}")
         if ticks - back > 0 and moved > 2:
             px_per_tick = min(max(moved / (ticks - back), 20.0), 26.0)
-        start = i + 1
+        start, framed_at, last_cell = i + 1, None, None     # the cells have moved
         gaps = np.diff(rows[i:])
         if len(gaps) and np.abs(gaps - 234).max() > 12:
             log(f"  warning: uneven rows after #{visited}: {[round(r) for r in rows]}")
@@ -519,7 +598,7 @@ def scan_grid(g, run, kind, min_rarity, progress, stopped):
 
     if opts.debug:
         log(f"  {twins} items had the same card as the one before; usual panel delay {lag * 1000:.0f} ms")
-    what = TAB_TITLE[kind].lower() if counted else f"{kind} ({skipped} below {min_rarity}*)"
+    what = f"{TAB_TITLE[kind].lower()} ({by_name} read by name)" if counted else f"{kind} ({skipped} below {min_rarity}*)"
     log(f"Visited {visited} {what}, {stop}, {time.time() - t0:.0f}s")
     return stop
 
@@ -740,6 +819,13 @@ def scan(opts, log=print, progress=lambda done, total: None, should_stop=lambda:
     g.focus()
     run = Run(opts, log)
     run.s = g.s
+    if any(k in COUNTED for k in targets) and not getattr(opts, "no_icons", False):
+        try:
+            icons.update(data["icons"], log)
+            run.matcher = icons.Matcher(data["icons"])
+            run.listed = set(data["materials"].values())
+        except Exception as e:           # every item is then clicked and read by name, as before
+            log(f"[data] item icons are not available ({e})")
     stopped = lambda: should_stop() or g.aborted()
     t0 = time.time()
     stop = ""
@@ -764,6 +850,9 @@ def scan(opts, log=print, progress=lambda done, total: None, should_stop=lambda:
     run.collect(wait=True, progress=progress)
     run.pool.shutdown()
     out = run.save(final=True)
+    learned = icons.learn(run.learned) if run.learned else 0
+    if learned:
+        log(f"Remembered the look of {learned} items: they will not need a click next time")
     if not out:
         log("Nothing scanned.")
         return None
@@ -791,6 +880,7 @@ def main():
     ap.add_argument("--save-cards", action="store_true", help="also save a picture of every scanned card")
     ap.add_argument("--skip-rows", type=int, default=0, help="testing: start this many rows down the list")
     ap.add_argument("--debug", action="store_true", help="print details of every scroll")
+    ap.add_argument("--no-icons", action="store_true", help="click every material instead of telling it by its icon")
     ap.add_argument("--pause", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args()
     args.targets = [k.strip().lower() for k in args.scan.split(",")]
